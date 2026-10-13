@@ -1,152 +1,134 @@
-# 🌿 Plant Disease Detection AI
+# 🌿 Plant Disease Detection API
 
-![Python](https://img.shields.io/badge/Python-3.8%2B-blue) ![TensorFlow](https://img.shields.io/badge/TensorFlow-2.0%2B-orange)
+Leaf-image disease classifier (38 PlantVillage classes) with a colour-based severity estimate, urgency level and basic treatment advice, served through a FastAPI REST API.
 
-## 📌 Overview
-AI-powered system to detect plant diseases from leaf images using deep learning (TensorFlow/Keras). Supports 38 classes from the **PlantVillage** dataset, including healthy and diseased leaves of various crops.
+Inspired by the paper *Plant Leaf Disease Detection using MobileNetV2* (DOI: [10.1051/itmconf/20257901021](https://doi.org/10.1051/itmconf/20257901021)). The paper only classifies; this project adds severity, urgency, treatment advice and a feedback endpoint, and serves everything over an API.
 
-## ✨ Features
-- Multi‑class image classification (38 classes)
-- Transfer learning with MobileNetV2 / ResNet50
-- Data augmentation pipeline
-- Evaluation metrics & visualizations
-- Flask API for deployment
+## Features
 
-## 🧰 Tech Stack
-- Python 3.8+
-- TensorFlow / Keras
-- OpenCV, NumPy, Pandas
-- Matplotlib, Seaborn
-- Flask (optional)
+- Multi-class image classification (38 classes, healthy and diseased leaves)
+- Transfer learning with MobileNetV2 (ImageNet weights, frozen base)
+- Severity score (0–100%) from HSV colour masking with OpenCV
+- Urgency level (Low / Medium / High / Critical) from disease type + severity
+- Treatment advice lookup (see Limitations)
+- REST API with automatic Swagger docs at `/docs`
+- Feedback endpoint to submit a corrected label (experimental)
 
-## 📋 Prerequisites
-- Python 3.8+ installed
-- `pip` package manager
-- (Optional) Virtual environment
+## Tech stack
 
-## ⚙️ Installation
+Python, FastAPI, Uvicorn, TensorFlow/Keras, OpenCV, NumPy, scikit-learn (evaluation only)
 
-Clone the repository (or download the code):
+## Project structure
+
+```text
+Plant-Disease-Detection/
+├── app.py                          # FastAPI app and routes
+├── ml_utils.py                     # model loading, prediction, severity/urgency logic
+├── model_code.py                   # training and evaluation code (exported from the notebook)
+├── Plant Disease Detection.ipynb   # training and evaluation notebook
+├── feedback_data/                  # images submitted through /feedback
+├── requirements.txt
+└── README.md
+```
+
+## Model and results
+
+| Item | Value |
+| --- | --- |
+| Dataset | PlantVillage, colour images, 38 classes |
+| Base model | MobileNetV2 (ImageNet), frozen |
+| Head | GlobalAveragePooling2D → Dropout(0.2) → Dense(38, softmax) |
+| Input size | 224 × 224, pixels scaled by 1/255 |
+| Augmentation | rotation 20°, zoom 0.2, horizontal flip |
+| Split | 80% train / 20% validation (no separate test set) |
+| Training | 5 epochs, Adam, categorical cross-entropy, early stopping |
+| **Validation accuracy** | **92.5%** |
+| Precision / Recall / F1 (weighted) | 91.8% / 91.5% / 91.6% |
+
+For comparison, the reference paper reports 94.32% validation accuracy after 20 epochs. This project trained for 5 epochs on CPU only, so the numbers are not directly comparable.
+
+## Model files
+
+The trained model is not stored in this repository. To run the API, place these files in a folder named `pickle and model file/` next to `app.py`:
+
+- `best_plant_disease_model.h5`
+- `class_names.pkl`
+
+Train them with the notebook (`Plant Disease Detection.ipynb`), or download them from: **[add your link here]**
+
+## Getting started
+
 ```bash
 git clone https://github.com/Devyanand27/Plant-Disease-Detection.git
 cd Plant-Disease-Detection
-Create and activate a virtual environment (recommended):
-
-bash
 python -m venv venv
-source venv/bin/activate      # On Windows: venv\Scripts\activate
-Install dependencies:
-
-bash
+source venv/bin/activate        # Windows: venv\Scripts\activate
 pip install -r requirements.txt
-If no requirements.txt exists, install manually:
+uvicorn app:app --reload --port 8000
+```
 
-bash
-pip install tensorflow opencv-python numpy pandas matplotlib seaborn scikit-learn flask
-📁 Dataset Structure
-We use the PlantVillage dataset (38 classes).
-Download from: https://data.mendeley.com/datasets/tywbtsjrjv/1
-Or clone the GitHub mirror:
+Open `http://localhost:8000/docs` for the interactive API docs.
 
-bash
-git clone https://github.com/spMohanty/PlantVillage-Dataset
-cd PlantVillage-Dataset/raw
-The dataset contains three sub‑folders – choose one variant (we recommend color/):
+## API endpoints
 
-text
-raw/
-├── color/           # RGB images (original)
-├── grayscale/       # Grayscaled version
-└── segmented/       # Segmented and colour‑corrected
-Inside each folder, you have 38 class‑named subfolders (e.g., Apple___Apple_scab/, Tomato___healthy/, etc.).
+| Method | Path | Description |
+| --- | --- | --- |
+| POST | `/predict` | Upload a leaf image (`file`). Returns disease, confidence, severity score and level, urgency, treatment. |
+| POST | `/feedback` | Upload an image with `correct_class` (and optional `prediction_id`) to record a correction. |
+| GET | `/metrics` | Returns the class list and stored evaluation metrics. |
+| GET | `/api/history` | Returns prediction history and correct/wrong counts. |
 
-Organise your project folder as follows (copy the chosen variant into your project):
+Example:
 
-text
-Plant-Disease-Detection/
-├── dataset/
-│   ├── train/       # 70% of images
-│   ├── validation/  # 15% of images
-│   └── test/        # 15% of images
-│       (each containing the 38 class subfolders)
-├── models/
-├── src/
-├── app.py
-├── config.py
-└── ...
-Update the dataset path in config.py (or directly in training scripts) to point to your dataset/ folder.
+```bash
+curl -X POST -F "file=@leaf.jpg" http://localhost:8000/predict
+```
 
-🚀 Training the Model
-Adjust parameters (image size, batch size, epochs) in train.py or config.py.
+Example response:
 
-Run training:
+```json
+{
+  "success": true,
+  "disease": "Tomato - Late blight",
+  "confidence": 97.31,
+  "severity_score": 18.4,
+  "severity_level": "Moderate (Darmiyana)",
+  "urgency": "High",
+  "treatment": "...",
+  "prediction_id": "uuid"
+}
+```
 
-bash
-python train.py
-Outputs:
+## How severity is calculated
 
-Trained model: plant_disease_model.h5
+The image is converted to HSV. Green pixels (hue 35–85) count as healthy leaf and brown/yellow pixels (hue 10–30) count as diseased. Severity = diseased / (healthy + diseased) × 100. The score is compared with per-disease thresholds (default: Mild ≤ 15%, Moderate ≤ 35%, otherwise Severe) and combined with the disease's base urgency. This is a rule-based estimate, not a trained model.
 
-Training plots: accuracy.png, loss.png
+## Limitations
 
-Confusion matrix: confusion_matrix.png
+- PlantVillage images are taken in controlled conditions; accuracy on real field photos is likely lower.
+- Severity is colour-based, so soil, shadows or discoloured backgrounds can distort it.
+- The treatment database has entries for 3 classes (Tomato bacterial spot, Tomato late blight, Tomato healthy). Other classes get generic advice.
+- The `/feedback` endpoint fine-tunes the loaded model on a single image and overwrites the saved model. It is experimental and should be replaced by reviewed, offline batch retraining in production.
+- No authentication, rate limiting or upload size limit yet.
+- Evaluation uses a validation split, not a held-out test set.
 
-📊 Evaluation
-Evaluate on the test set:
+## Roadmap
 
-bash
-python evaluate.py --model plant_disease_model.h5 --dataset ./dataset/test
-🔍 Single Image Prediction
-Predict the disease for one leaf image:
+- Held-out test set and per-class metrics in the README
+- Replace single-image fine-tuning with stored feedback and offline retraining
+- Run inference in a thread pool and convert images from BGR to RGB before prediction
+- Unique upload filenames, size limits and authentication
+- Complete treatment advice for all 38 classes
+- Unit tests with `pytest`
 
-bash
-python predict.py --image path/to/leaf.jpg --model plant_disease_model.h5
-🌐 Deployment (Flask API)
-Start the server:
+## License
 
-bash
-python app.py
-Send a POST request with an image:
+MIT. See `LICENSE`.
 
-bash
-curl -X POST -F "image=@leaf.jpg" http://localhost:5000/predict
-Response: JSON with predicted_class and confidence.
+## Acknowledgments
 
-📂 Project Structure
-text
-Plant-Disease-Detection/
-├── dataset/               # Training/validation/test images
-├── models/                # Saved models (.h5)
-├── src/
-│   ├── train.py
-│   ├── evaluate.py
-│   ├── predict.py
-│   ├── model.py
-│   ├── data_loader.py
-│   └── utils.py
-├── app.py                 # Flask API
-├── requirements.txt
-├── config.py              # Paths & hyperparameters
-└── README.md
-🛠️ Troubleshooting
-Issue	Solution
-Out of memory	Reduce BATCH_SIZE or image size.
-Low accuracy	Add more data, adjust learning rate, or try a different backbone.
-File not found	Verify paths in config.py.
-CUDA errors	Install TensorFlow GPU version compatible with your CUDA.
-🤝 Contributing
-Fork the repo, create a feature branch, commit, push, and open a pull request.
+PlantVillage dataset, TensorFlow/Keras, FastAPI, and the reference paper above.
 
-📜 License
-MIT License – see LICENSE file.
+## Contact
 
-🙏 Acknowledgments
-PlantVillage dataset
-
-TensorFlow / Keras community
-
-📧 Contact
-Email: nanddevya27@gmail.com
-Project Link: https://github.com/Devyanand27/Plant-Disease-Detection
-
-Happy Planting! 🌱
+nanddevya27@gmail.com
